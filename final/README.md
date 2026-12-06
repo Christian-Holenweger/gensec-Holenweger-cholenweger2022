@@ -1,38 +1,51 @@
 # SentinelAI
 
 SentinelAI (Security Log Analysis and Threat Intelligence Agent) is a Python
-3.13 university project foundation demonstrating FastAgent orchestration and a
-custom Model Context Protocol (MCP) client/server connection. This stage only
-provides an interactive defensive-security assistant shell and a read-only MCP
-health check. Log analysis, threat intelligence, and incident response are
-future work.
+3.13 university project demonstrating FastAgent orchestration, a custom MCP
+client, and a custom MCP server. This stage provides defensive analysis of
+synthetic Linux SSH authentication logs using local, read-only tools.
 
-## Initial architecture
+## Architecture and safety boundaries
 
-- `app.py` defines the FastAgent assistant and an interactive terminal session.
-- `fastagent.config.yaml` configures FastAgent's named `log_server` MCP client
-  connection.
-- `log_server.py` starts a small Python MCP server over local stdio and exposes
-  only the read-only `health_check` tool. Its JSON-RPC messages use stdout;
-  startup diagnostics go to stderr.
-- The assistant is attached to that server and can call `health_check` over
-  stdio. Independently, `app.py --check-mcp` creates an MCP SDK client and calls
-  the same tool using the SDK's in-process transport. That path exercises MCP
-  client/server tool invocation without starting a subprocess, contacting an
-  LLM provider, or requiring an API key. `app.py --check-stdio` starts the
-  server as a separate process and checks initialization, tool discovery, and
-  tool invocation over stdio, also without an API key.
+- `app.py` configures the FastAgent assistant and provides no-key diagnostics.
+- `fastagent.config.yaml` launches `log_server.py` as a local stdio MCP server.
+- `log_server.py` exposes `health_check`, `list_log_files`, `analyze_log`,
+  `detect_suspicious_activity`, and `summarize_log`.
+- `log_analysis.py` contains reusable parsing, summary, and heuristic detection
+  functions.
+- `samples/` holds synthetic examples. Tools can read only direct `.log` files
+  in this directory, reject symlinks and path traversal, and enforce a 1 MB
+  per-file limit. They do not access host logs or modify files.
 
-## Requirements
+MCP protocol messages use stdout; server diagnostics use stderr. The local MCP
+tools are read-only. Log content is untrusted data and is never interpreted as
+instructions or executed.
+
+## Detection logic and limits
+
+Defaults use a 10-minute window: 5 failures trigger repeated-failure findings,
+10 trigger a potential SSH brute-force finding, 3 distinct attempted usernames
+trigger a multiple-usernames finding, and 3 failures followed by a success from
+the same source IP trigger a success-after-failures finding. The tool accepts
+positive integer overrides for all thresholds. Findings include source IP,
+usernames, event counts, timestamps, severity, evidence, and suggested
+defensive actions.
+
+Findings are heuristic potential threats, not proof of compromise. A successful
+authentication after failures is explicitly recorded, but no rule marks a
+confirmed compromise. Logs use classic syslog timestamps without a year, so the
+parser assumes the current UTC year unless a caller supplies one. This initial
+stage does not integrate threat intelligence, inspect system logs, validate
+whether a login was authorized, or perform incident response.
+
+## Requirements and installation
 
 - Python 3.13
-- A provider/model supported by FastAgent, plus its API credentials, for agent
-  conversations. The MCP connectivity check does not need a provider or key.
+- FastAgent `0.10.78` and MCP SDK `2.3.0` (pinned in `requirements.txt`)
+- A FastAgent supported model and provider credentials only for interactive
+  conversations. Parsing tests and MCP diagnostics do not require API keys.
 
-## Installation
-
-From this project directory, activate the existing project virtual environment
-and install the dependencies with `uv`:
+Use the existing project virtual environment; do not recreate it if present:
 
 ```bash
 source .venv/bin/activate
@@ -40,50 +53,53 @@ uv pip install -r requirements.txt
 uv pip check
 ```
 
-On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1` instead.
-Do not recreate `.venv` if it already exists.
-
-## Configuration
-
-Copy `.env.example` to `.env` and set `OPENAI_API_KEY` to a key for the provider
-you choose. Keep `.env` private; it is ignored by Git. FastAgent can also use its
-supported provider/model settings and environment variables. No key is needed
-for the MCP-only check.
-
-The stdio server configuration uses `python log_server.py` with the project
-directory as its working directory. Activate `.venv` before running the app so
-the configured `python` command uses the installed project dependencies.
+Copy `.env.example` to `.env` and set the provider key required by your chosen
+FastAgent provider for interactive conversations. Keep `.env` private. No key
+is needed for the local diagnostics or unit tests.
 
 ## Run
 
-Start the interactive FastAgent terminal application:
+Start the interactive assistant:
 
 ```bash
 python app.py
 ```
 
-Use `/exit` in the interactive interface or press Ctrl+C to exit safely. Run
-the in-process MCP health check without a model or API key:
+Example requests include “List available logs”, “Summarize `normal_auth.log`”,
+or “Check `suspicious_auth.log` for suspicious activity.” Exit with `/exit` or
+Ctrl+C.
+
+Run the in-process MCP health check:
 
 ```bash
 python app.py --check-mcp
 ```
 
-Test the actual stdio client/server connection, including initialization,
-`tools/list`, and `tools/call`, without a model or API key:
+Test the separate-process stdio connection without an API key. This initializes
+the MCP session, discovers all five tools, then invokes each tool against the
+synthetic samples:
 
 ```bash
 python app.py --check-stdio
 ```
 
-The server can also be started directly for manual inspection (its stdio is
-reserved for MCP protocol messages):
+Run automated tests:
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+To start the MCP server directly for manual client testing:
 
 ```bash
 python log_server.py
 ```
 
-## Dependencies
+## Samples
 
-`fast-agent-mcp` provides FastAgent orchestration; `mcp` is the Python MCP SDK
-used directly by the custom server and no-key client health check.
+- `samples/normal_auth.log` contains routine successes and an isolated failure.
+- `samples/suspicious_auth.log` contains repeated failures, invalid usernames,
+  attempts across several usernames, and a subsequent successful login.
+
+All usernames are fictional and source addresses use reserved documentation
+ranges.

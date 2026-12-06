@@ -1,0 +1,4 @@
+Dec  1 08:00:01 demo-host sshd[2101]: Accepted publickey for alex-example from 192.0.2.10 port 51001 ssh2
+Dec  1 08:15:44 demo-host sshd[2112]: Failed password for backup-example from 198.51.100.20 port 52002 ssh2
+Dec  1 08:16:03 demo-host sshd[2113]: Accepted password for backup-example from 198.51.100.20 port 52003 ssh2
+Dec  1 08:30:18 demo-host sshd[2121]: Accepted publickey for sam-example from 203.0.113.30 port 53004 ssh2

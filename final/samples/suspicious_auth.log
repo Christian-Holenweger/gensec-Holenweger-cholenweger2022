@@ -1,0 +1,13 @@
+Dec  1 09:00:01 demo-host sshd[3101]: Failed password for root from 192.0.2.77 port 61001 ssh2
+Dec  1 09:00:09 demo-host sshd[3102]: Failed password for invalid user guest-example from 192.0.2.77 port 61002 ssh2
+Dec  1 09:00:17 demo-host sshd[3103]: Failed password for invalid user admin-example from 192.0.2.77 port 61003 ssh2
+Dec  1 09:00:25 demo-host sshd[3104]: Failed password for invalid user service-example from 192.0.2.77 port 61004 ssh2
+Dec  1 09:00:33 demo-host sshd[3105]: Failed password for invalid user deploy-example from 192.0.2.77 port 61005 ssh2
+Dec  1 09:00:41 demo-host sshd[3106]: Failed password for alex-example from 192.0.2.77 port 61006 ssh2
+Dec  1 09:00:49 demo-host sshd[3107]: Failed password for alex-example from 192.0.2.77 port 61007 ssh2
+Dec  1 09:00:57 demo-host sshd[3108]: Failed password for alex-example from 192.0.2.77 port 61008 ssh2
+Dec  1 09:01:05 demo-host sshd[3109]: Failed password for alex-example from 192.0.2.77 port 61009 ssh2
+Dec  1 09:01:13 demo-host sshd[3110]: Failed password for alex-example from 192.0.2.77 port 61010 ssh2
+Dec  1 09:01:21 demo-host sshd[3111]: Accepted publickey for alex-example from 192.0.2.77 port 61011 ssh2
+Dec  1 09:02:01 demo-host sshd[3120]: Invalid user operator-example from 198.51.100.88 port 62001
+Dec  1 09:02:11 demo-host sshd[3121]: Invalid user monitor-example from 198.51.100.88 port 62002
