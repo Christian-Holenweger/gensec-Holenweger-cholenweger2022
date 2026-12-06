@@ -7,3 +7,9 @@ mcp:
       args:
         - log_server.py
       cwd: .
+    threat_intel_server:
+      transport: stdio
+      command: python
+      args:
+        - threat_intel_server.py
+      cwd: .

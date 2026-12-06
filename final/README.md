@@ -1,51 +1,86 @@
 # SentinelAI
 
 SentinelAI (Security Log Analysis and Threat Intelligence Agent) is a Python
-3.13 university project demonstrating FastAgent orchestration, a custom MCP
-client, and a custom MCP server. This stage provides defensive analysis of
-synthetic Linux SSH authentication logs using local, read-only tools.
+3.13 defensive security project demonstrating FastAgent orchestration, custom
+MCP clients and servers, SSH log analysis, and IP reputation enrichment.
 
-## Architecture and safety boundaries
+## Architecture
 
-- `app.py` configures the FastAgent assistant and provides no-key diagnostics.
-- `fastagent.config.yaml` launches `log_server.py` as a local stdio MCP server.
-- `log_server.py` exposes `health_check`, `list_log_files`, `analyze_log`,
-  `detect_suspicious_activity`, and `summarize_log`.
-- `log_analysis.py` contains reusable parsing, summary, and heuristic detection
-  functions.
-- `samples/` holds synthetic examples. Tools can read only direct `.log` files
-  in this directory, reject symlinks and path traversal, and enforce a 1 MB
-  per-file limit. They do not access host logs or modify files.
+- `app.py` configures the interactive FastAgent and provides no-key diagnostics.
+- `fastagent.config.yaml` launches two independent local stdio MCP servers.
+- `log_server.py` and `log_analysis.py` provide read-only analysis of the
+  project's synthetic Linux SSH authentication logs.
+- `threat_intel_server.py` exposes read-only IP intelligence tools.
+- `threat_intel.py` holds IP validation, fictional offline records, optional
+  VirusTotal API integration, and log-finding correlation logic.
+- `samples/` contains synthetic logs using fictional usernames and reserved
+  documentation addresses.
 
-MCP protocol messages use stdout; server diagnostics use stderr. The local MCP
-tools are read-only. Log content is untrusted data and is never interpreted as
-instructions or executed.
+MCP JSON-RPC uses stdout; startup diagnostics use stderr. The local tools do
+not modify system state. Because this project pins MCP SDK 2.3.0, the SDK's
+former `FastMCP` class is named `MCPServer`; the threat server uses that
+supported v2 API.
 
-## Detection logic and limits
+## MCP tools
 
-Defaults use a 10-minute window: 5 failures trigger repeated-failure findings,
-10 trigger a potential SSH brute-force finding, 3 distinct attempted usernames
-trigger a multiple-usernames finding, and 3 failures followed by a success from
-the same source IP trigger a success-after-failures finding. The tool accepts
-positive integer overrides for all thresholds. Findings include source IP,
-usernames, event counts, timestamps, severity, evidence, and suggested
-defensive actions.
+The log server provides `health_check`, `list_log_files`, `analyze_log`,
+`detect_suspicious_activity`, and `summarize_log`. It reads only direct `.log`
+files under `samples/`, rejects traversal and symlinks, and limits each file to
+1 MB.
 
-Findings are heuristic potential threats, not proof of compromise. A successful
-authentication after failures is explicitly recorded, but no rule marks a
-confirmed compromise. Logs use classic syslog timestamps without a year, so the
-parser assumes the current UTC year unless a caller supplies one. This initial
-stage does not integrate threat intelligence, inspect system logs, validate
-whether a login was authorized, or perform incident response.
+The threat intelligence server provides:
 
-## Requirements and installation
+- `validate_ip`: validate IPv4/IPv6 literals and classify public, private,
+  loopback, link-local, multicast, reserved, and documentation addresses.
+- `lookup_ip_reputation`: query fictional offline records, or optionally
+  VirusTotal for a public IP when configured.
+- `enrich_ip`: combine the address classification and available reputation.
+- `correlate_log_findings`: enrich structured findings containing `source_ip`.
 
-- Python 3.13
-- FastAgent `0.10.78` and MCP SDK `2.3.0` (pinned in `requirements.txt`)
-- A FastAgent supported model and provider credentials only for interactive
-  conversations. Parsing tests and MCP diagnostics do not require API keys.
+Threat results distinguish `simulated_offline`, `live_virustotal`, and
+`unavailable` intelligence. Missing records, unavailable services, and zero
+reported detections are not evidence that an IP is safe. Offline records for
+`192.0.2.77` and `198.51.100.88` are explicitly fictional teaching examples.
 
-Use the existing project virtual environment; do not recreate it if present:
+## VirusTotal configuration and data handling
+
+Live lookups use the VirusTotal API v3 IP report endpoint over HTTPS. Export
+`VIRUSTOTAL_API_KEY` in the environment inherited by the server process. Never
+add real keys to source control or paste them into logs. `.env.example` lists
+the supported variable names; the server reads the process environment and
+does not itself load `.env` files. When the variable is missing, offline
+analysis still works and unknown addresses return `unavailable`.
+
+Only globally routable IP addresses are sent to VirusTotal. Private, loopback,
+link-local, reserved, documentation, multicast, and other non-global addresses
+are never submitted. VirusTotal documents that queried indicators can be added
+to its dataset and made available to its community; consider this before
+requesting a live lookup. The API key is sent only in the `x-apikey` request
+header and is not included in tool results or error messages. Requests have a
+5-second timeout, and authentication failures, rate limits, service failures,
+and malformed responses are returned as unavailable structured results.
+
+VirusTotal report documentation: [Get an IP address report](https://docs.virustotal.com/reference/ip-info).
+
+## Detection logic and limitations
+
+Log analysis uses a 10-minute window by default: 5 failures trigger a repeated
+failure finding, 10 a potential brute-force finding, 3 distinct usernames a
+multiple-usernames finding, and 3 failures followed by a successful login a
+success-after-failures finding. These heuristic findings do not prove
+compromise. Classic syslog timestamps omit a year, so parsing assumes the
+current UTC year unless a caller supplies another year.
+
+Offline intelligence is fictional and is not a real reputation source. Live
+reputation is aggregated third-party reporting that can be incomplete or
+stale. Correlation does not establish attribution, intent, or compromise. This
+stage does not scan networks, exploit systems, block addresses, modify logs, or
+perform incident response.
+
+## Install
+
+Requirements are Python 3.13, FastAgent `0.10.78`, and MCP SDK `2.3.0` (pinned
+in `requirements.txt`). Use the existing project environment:
 
 ```bash
 source .venv/bin/activate
@@ -53,11 +88,11 @@ uv pip install -r requirements.txt
 uv pip check
 ```
 
-Copy `.env.example` to `.env` and set the provider key required by your chosen
-FastAgent provider for interactive conversations. Keep `.env` private. No key
-is needed for the local diagnostics or unit tests.
+Set the credentials for your chosen FastAgent model only when using interactive
+conversations. `VIRUSTOTAL_API_KEY` is optional; no API key or network access is
+required for unit tests or the local diagnostics.
 
-## Run
+## Run and test
 
 Start the interactive assistant:
 
@@ -65,41 +100,31 @@ Start the interactive assistant:
 python app.py
 ```
 
-Example requests include “List available logs”, “Summarize `normal_auth.log`”,
-or “Check `suspicious_auth.log` for suspicious activity.” Exit with `/exit` or
-Ctrl+C.
+Example requests: “Analyze `suspicious_auth.log`”, “Enrich source IP
+192.0.2.77”, or “Correlate the suspicious log findings with available
+intelligence.” The documentation IP returns a clearly labeled simulated
+record. A configured VirusTotal lookup should only be requested for a public
+IP, and the user should be told the indicator is sent to VirusTotal.
 
-Run the in-process MCP health check:
+Check both in-process server health tools:
 
 ```bash
 python app.py --check-mcp
 ```
 
-Test the separate-process stdio connection without an API key. This initializes
-the MCP session, discovers all five tools, then invokes each tool against the
-synthetic samples:
+Initialize both separate-process stdio servers, discover all tools, and call
+representative offline tools without an API key:
 
 ```bash
 python app.py --check-stdio
 ```
 
-Run automated tests:
+Run the automated suite (VirusTotal HTTP requests are mocked):
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-To start the MCP server directly for manual client testing:
-
-```bash
-python log_server.py
-```
-
-## Samples
-
-- `samples/normal_auth.log` contains routine successes and an isolated failure.
-- `samples/suspicious_auth.log` contains repeated failures, invalid usernames,
-  attempts across several usernames, and a subsequent successful login.
-
-All usernames are fictional and source addresses use reserved documentation
-ranges.
+To launch either server directly for manual MCP client testing, run
+`python log_server.py` or `python threat_intel_server.py` from the project
+directory.
