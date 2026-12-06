@@ -13,3 +13,9 @@ mcp:
       args:
         - threat_intel_server.py
       cwd: .
+    incident_response_server:
+      transport: stdio
+      command: python
+      args:
+        - incident_response_server.py
+      cwd: .

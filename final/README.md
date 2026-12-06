@@ -2,85 +2,91 @@
 
 SentinelAI (Security Log Analysis and Threat Intelligence Agent) is a Python
 3.13 defensive security project demonstrating FastAgent orchestration, custom
-MCP clients and servers, SSH log analysis, and IP reputation enrichment.
+MCP clients and servers, SSH authentication log analysis, IP intelligence,
+incident assessment, and security reporting.
 
 ## Architecture
 
-- `app.py` configures the interactive FastAgent and provides no-key diagnostics.
-- `fastagent.config.yaml` launches two independent local stdio MCP servers.
-- `log_server.py` and `log_analysis.py` provide read-only analysis of the
-  project's synthetic Linux SSH authentication logs.
-- `threat_intel_server.py` exposes read-only IP intelligence tools.
-- `threat_intel.py` holds IP validation, fictional offline records, optional
-  VirusTotal API integration, and log-finding correlation logic.
+- `app.py` configures the integrated FastAgent workflow and no-key diagnostics.
+- `fastagent.config.yaml` launches three local stdio MCP servers.
+- `log_server.py` and `log_analysis.py` provide read-only analysis of synthetic
+  Linux SSH authentication logs.
+- `threat_intel_server.py` and `threat_intel.py` validate and enrich IP
+  addresses using a fictional offline dataset and optional VirusTotal API.
+- `incident_response_server.py` and `incident_response.py` assess severity,
+  recommend defensive actions, and generate reports without writing files.
 - `samples/` contains synthetic logs using fictional usernames and reserved
-  documentation addresses.
+  documentation IP addresses.
 
-MCP JSON-RPC uses stdout; startup diagnostics use stderr. The local tools do
-not modify system state. Because this project pins MCP SDK 2.3.0, the SDK's
-former `FastMCP` class is named `MCPServer`; the threat server uses that
-supported v2 API.
+MCP protocol messages use stdout; server diagnostics use stderr. With MCP SDK
+2.3.0, the former `FastMCP` class is named `MCPServer`; the servers use that
+supported v2 API. All tools are read-only. Log files are limited to direct
+`.log` children of `samples/`, reject path traversal and symlinks, and are
+limited to 1 MB.
 
-## MCP tools
+## Incident response tools
 
-The log server provides `health_check`, `list_log_files`, `analyze_log`,
-`detect_suspicious_activity`, and `summarize_log`. It reads only direct `.log`
-files under `samples/`, rejects traversal and symlinks, and limits each file to
-1 MB.
+The incident response server exposes:
 
-The threat intelligence server provides:
+- `assess_incident_severity`: deterministic severity and evidence reasoning.
+- `recommend_response`: prioritized advisory recommendations grouped into
+  identification, containment, eradication, recovery, and lessons learned.
+- `generate_incident_report`: structured JSON or human-readable Markdown.
+- `generate_executive_summary`: a concise, nontechnical summary.
+- `health_check`: server connectivity check.
 
-- `validate_ip`: validate IPv4/IPv6 literals and classify public, private,
-  loopback, link-local, multicast, reserved, and documentation addresses.
-- `lookup_ip_reputation`: query fictional offline records, or optionally
-  VirusTotal for a public IP when configured.
-- `enrich_ip`: combine the address classification and available reputation.
-- `correlate_log_findings`: enrich structured findings containing `source_ip`.
+Reports include an incident identifier and timestamp, summary, severity and
+reasoning, observed findings, source IP indicators, intelligence provenance,
+potential impact, response recommendations, and uncertainty limitations.
+Reports are returned through MCP and are never written automatically.
 
-Threat results distinguish `simulated_offline`, `live_virustotal`, and
-`unavailable` intelligence. Missing records, unavailable services, and zero
-reported detections are not evidence that an IP is safe. Offline records for
-`192.0.2.77` and `198.51.100.88` are explicitly fictional teaching examples.
+## Severity criteria
 
-## VirusTotal configuration and data handling
+The levels are ordered **Informational**, **Low**, **Medium**, **High**, and
+**Critical**:
 
-Live lookups use the VirusTotal API v3 IP report endpoint over HTTPS. Export
-`VIRUSTOTAL_API_KEY` in the environment inherited by the server process. Never
-add real keys to source control or paste them into logs. `.env.example` lists
-the supported variable names; the server reads the process environment and
-does not itself load `.env` files. When the variable is missing, offline
-analysis still works and unknown addresses return `unavailable`.
+- **Informational:** no findings, or only routine successful authentication
+  records.
+- **Low:** an isolated or otherwise unclassified finding without a recognized
+  repeated or high-risk pattern.
+- **Medium:** repeated failures or attempts against multiple usernames.
+- **High:** an SSH brute-force pattern or successful authentication following
+  repeated failures.
+- **Critical:** at least three distinct high-risk authentication findings
+  spanning at least two source IPs.
 
-Only globally routable IP addresses are sent to VirusTotal. Private, loopback,
-link-local, reserved, documentation, multicast, and other non-global addresses
-are never submitted. VirusTotal documents that queried indicators can be added
-to its dataset and made available to its community; consider this before
-requesting a live lookup. The API key is sent only in the `x-apikey` request
-header and is not included in tool results or error messages. Requests have a
-5-second timeout, and authentication failures, rate limits, service failures,
-and malformed responses are returned as unavailable structured results.
+Each assessment returns reasoning. Critical describes coordinated risk; it does
+not itself prove compromise. Simulated offline intelligence, third-party
+reputation, and failed authentication attempts never establish compromise or
+raise severity on their own. The assessment reports `confirmed_compromise` as
+false because the supplied findings are not independently verified against
+host records. Recommendations are advisory only; SentinelAI never applies
+containment, eradication, or recovery changes.
 
-VirusTotal report documentation: [Get an IP address report](https://docs.virustotal.com/reference/ip-info).
+## Threat intelligence and limitations
 
-## Detection logic and limitations
+Threat intelligence is labeled `simulated_offline`, `live_virustotal`, or
+`unavailable`. Fictional offline records use documentation IPs and are not
+real-world reputation. Missing intelligence or zero detections do not mean an
+IP is safe. Live VirusTotal lookups require `VIRUSTOTAL_API_KEY` in the server
+process environment, use a bounded timeout, and are allowed only for globally
+routable IPs. Private, loopback, link-local, reserved, documentation,
+multicast, and other non-global addresses are never submitted. VirusTotal
+states that queried indicators can be added to its dataset and made available
+to its community; consider that before requesting a live lookup. The key is
+sent in the `x-apikey` header and is never included in results or error text.
 
-Log analysis uses a 10-minute window by default: 5 failures trigger a repeated
-failure finding, 10 a potential brute-force finding, 3 distinct usernames a
-multiple-usernames finding, and 3 failures followed by a successful login a
-success-after-failures finding. These heuristic findings do not prove
-compromise. Classic syslog timestamps omit a year, so parsing assumes the
-current UTC year unless a caller supplies another year.
+VirusTotal API documentation: [Get an IP address report](https://docs.virustotal.com/reference/ip-info).
 
-Offline intelligence is fictional and is not a real reputation source. Live
-reputation is aggregated third-party reporting that can be incomplete or
-stale. Correlation does not establish attribution, intent, or compromise. This
-stage does not scan networks, exploit systems, block addresses, modify logs, or
-perform incident response.
+The report reflects only the structured findings and intelligence provided to
+it. It does not independently validate host records, establish attribution, or
+determine whether a login was authorized. External API behavior and live
+VirusTotal data are not tested by the local unit suite.
 
-## Install
+## Install and configure
 
 Requirements are Python 3.13, FastAgent `0.10.78`, and MCP SDK `2.3.0` (pinned
-in `requirements.txt`). Use the existing project environment:
+in `requirements.txt`). Use the existing project virtual environment:
 
 ```bash
 source .venv/bin/activate
@@ -88,43 +94,47 @@ uv pip install -r requirements.txt
 uv pip check
 ```
 
-Set the credentials for your chosen FastAgent model only when using interactive
-conversations. `VIRUSTOTAL_API_KEY` is optional; no API key or network access is
-required for unit tests or the local diagnostics.
+Set credentials for your selected FastAgent provider only if using interactive
+LLM conversations. `VIRUSTOTAL_API_KEY` is optional. `.env.example` lists the
+environment variable names; the MCP server reads the inherited process
+environment and does not itself load `.env` files. No API keys or network
+access are required for tests or local MCP diagnostics.
 
-## Run and test
+## Example workflow
 
-Start the interactive assistant:
+Run the interactive application:
 
 ```bash
 python app.py
 ```
 
-Example requests: “Analyze `suspicious_auth.log`”, “Enrich source IP
-192.0.2.77”, or “Correlate the suspicious log findings with available
-intelligence.” The documentation IP returns a clearly labeled simulated
-record. A configured VirusTotal lookup should only be requested for a public
-IP, and the user should be told the indicator is sent to VirusTotal.
+Ask SentinelAI to list and analyze `suspicious_auth.log`, correlate its
+findings with available intelligence, assess severity, request response
+recommendations, and generate a JSON or Markdown report. The documentation IP
+`192.0.2.77` returns a clearly fictional offline record. For live VirusTotal
+lookups, the agent should disclose that the public IP is sent to VirusTotal.
+Exit with `/exit` or Ctrl+C.
 
-Check both in-process server health tools:
+Check all three in-process health tools:
 
 ```bash
 python app.py --check-mcp
 ```
 
-Initialize both separate-process stdio servers, discover all tools, and call
-representative offline tools without an API key:
+Initialize all three separate stdio server processes, discover their tools,
+and execute representative log, offline intelligence, severity, response,
+and report calls without API keys:
 
 ```bash
 python app.py --check-stdio
 ```
 
-Run the automated suite (VirusTotal HTTP requests are mocked):
+Run the complete local suite (VirusTotal responses are mocked):
 
 ```bash
 python -m unittest discover -s tests -v
 ```
 
-To launch either server directly for manual MCP client testing, run
-`python log_server.py` or `python threat_intel_server.py` from the project
-directory.
+The servers can be launched individually from this directory with
+`python log_server.py`, `python threat_intel_server.py`, or
+`python incident_response_server.py`.
