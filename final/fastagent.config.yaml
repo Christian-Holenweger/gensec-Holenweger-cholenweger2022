@@ -1,0 +1,9 @@
+# FastAgent's MCP registry. The server process is launched locally over stdio.
+mcp:
+  servers:
+    log_server:
+      transport: stdio
+      command: python
+      args:
+        - log_server.py
+      cwd: .
