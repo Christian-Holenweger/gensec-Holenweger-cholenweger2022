@@ -88,6 +88,7 @@ def lookup_ip_reputation(
     *,
     api_key: str | None = None,
     timeout: float = REQUEST_TIMEOUT_SECONDS,
+    offline_only: bool = False,
 ) -> dict[str, Any]:
     """Look up fictional offline records or optionally query VirusTotal.
 
@@ -113,6 +114,8 @@ def lookup_ip_reputation(
         }
     if not validated["eligible_for_external_lookup"]:
         return _unavailable(ip, "unavailable", "Non-public addresses are not submitted to external services.")
+    if offline_only:
+        return _unavailable(ip, "unavailable", "No offline record is available; live lookups are disabled for this workflow.")
     key = api_key if api_key is not None else os.environ.get("VIRUSTOTAL_API_KEY")
     if not key:
         return _unavailable(ip, "unavailable", "No offline record is available and VirusTotal credentials are not configured.")
@@ -176,17 +179,25 @@ def _unavailable(ip: str, status: str, reason: str, source: str = "none") -> dic
     }
 
 
-def enrich_ip(value: str, *, api_key: str | None = None, timeout: float = REQUEST_TIMEOUT_SECONDS) -> dict[str, Any]:
+def enrich_ip(
+    value: str,
+    *,
+    api_key: str | None = None,
+    timeout: float = REQUEST_TIMEOUT_SECONDS,
+    offline_only: bool = False,
+) -> dict[str, Any]:
     """Combine IP address classification with available reputation data."""
     validation = validate_ip(value)
     if not validation["valid"]:
         return {**validation, **_unavailable(str(value), "invalid_input", validation["error"])}
-    return {**validation, **lookup_ip_reputation(value, api_key=api_key, timeout=timeout)}
+    return {**validation, **lookup_ip_reputation(value, api_key=api_key, timeout=timeout,
+                                                  offline_only=offline_only)}
 
 
 def correlate_log_findings(
     findings: list[dict[str, Any]], *, api_key: str | None = None,
     timeout: float = REQUEST_TIMEOUT_SECONDS,
+    offline_only: bool = False,
 ) -> dict[str, Any]:
     """Enrich unique source IPs from structured suspicious log findings."""
     correlated: list[dict[str, Any]] = []
@@ -200,7 +211,8 @@ def correlate_log_findings(
             "finding_index": index,
             "finding_type": finding.get("type", finding.get("finding_type", "unknown")),
             "log_finding": finding,
-            "threat_intelligence": enrich_ip(source, api_key=api_key, timeout=timeout),
+            "threat_intelligence": enrich_ip(source, api_key=api_key, timeout=timeout,
+                                              offline_only=offline_only),
         })
     return {
         "correlation_count": len(correlated),

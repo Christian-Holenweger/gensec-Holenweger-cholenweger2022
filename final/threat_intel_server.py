@@ -49,9 +49,12 @@ async def enrich_ip(ip_address: str) -> dict[str, Any]:
 
 
 @server.tool()
-async def correlate_log_findings(findings: list[dict[str, Any]]) -> dict[str, Any]:
+async def correlate_log_findings(
+    findings: list[dict[str, Any]],
+    offline_only: bool = False,
+) -> dict[str, Any]:
     """Enrich structured log findings using available offline or live data."""
-    return correlate_findings(findings, timeout=REQUEST_TIMEOUT_SECONDS)
+    return correlate_findings(findings, timeout=REQUEST_TIMEOUT_SECONDS, offline_only=offline_only)
 
 
 async def serve_stdio() -> None:

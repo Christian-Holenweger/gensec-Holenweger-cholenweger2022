@@ -23,6 +23,12 @@ _AUTH = re.compile(
     r"(?P<ip>\S+)(?:\s+port\s+\d+)?(?:\s+.*)?$"
 )
 _INVALID_USER = re.compile(r"^Invalid user\s+(?P<username>\S+)\s+from\s+(?P<ip>\S+)(?:\s+.*)?$")
+CANONICAL_FINDING_TYPES = frozenset({
+    "ssh_brute_force",
+    "repeated_failures",
+    "multiple_usernames",
+    "success_after_repeated_failures",
+})
 _MONTHS = {name: index for index, name in enumerate(
     ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"), 1
 )}

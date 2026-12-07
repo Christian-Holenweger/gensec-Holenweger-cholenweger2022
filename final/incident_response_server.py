@@ -12,6 +12,10 @@ from mcp import types
 from mcp.server import MCPServer
 from mcp.shared.message import SessionMessage
 
+from log_analysis import CANONICAL_FINDING_TYPES
+from log_server import analyze_log as analyze_log_file
+from log_server import detect_suspicious_activity as detect_log_findings
+from threat_intel_server import correlate_log_findings as correlate_threat_intelligence
 from incident_response import (
     assess_incident_severity as assess,
     generate_executive_summary as summarize,
@@ -64,6 +68,51 @@ async def generate_executive_summary(
 ) -> dict[str, Any]:
     """Generate a concise nontechnical incident summary."""
     return summarize(findings, threat_intelligence)
+
+
+@server.tool()
+async def run_investigation(filename: str, output_format: str = "json") -> dict[str, Any]:
+    """Run log detection through offline correlation and reporting deterministically.
+
+    Original finding dictionaries flow directly from log detection to
+    correlation, assessment, recommendations, summary, and report. No LLM is
+    asked to recreate or paraphrase the evidence between these steps.
+    """
+    log_summary = await analyze_log_file(filename)
+    if not isinstance(log_summary, dict) or log_summary.get("error"):
+        return {"error": log_summary.get("error", "Log analysis returned an invalid result.")
+                if isinstance(log_summary, dict) else "Log analysis returned an invalid result."}
+    detection = await detect_log_findings(filename)
+    if not isinstance(detection, dict) or detection.get("error"):
+        return {"error": detection.get("error", "Activity detection returned an invalid result.")
+                if isinstance(detection, dict) else "Activity detection returned an invalid result."}
+    findings = detection.get("findings")
+    if not isinstance(findings, list):
+        return {"error": "Log analysis did not return a structured findings list."}
+
+    # Offline-only is deliberate: integrated no-key investigations never
+    # transmit evidence to an external reputation provider.
+    intelligence = await correlate_threat_intelligence(findings, offline_only=True)
+    assessment = assess(findings, intelligence)
+    response = recommend(findings, assessment["severity"])
+    executive_summary = summarize(findings, intelligence)
+    report = build_report(findings, intelligence, output_format=output_format)
+    return {
+        "workflow": ["log_discovery", "log_analysis", "suspicious_activity_detection",
+                     "threat_intelligence_correlation", "severity_assessment",
+                     "defensive_recommendations", "executive_summary", "incident_report"],
+        "source_log": filename,
+        "canonical_finding_types": sorted(CANONICAL_FINDING_TYPES),
+        "findings_preserved": True,
+        "findings": findings,
+        "log_analysis_summary": log_summary.get("summary", {}),
+        "detection_settings": {key: value for key, value in detection.items() if key != "findings"},
+        "threat_intelligence": intelligence,
+        "severity_assessment": assessment,
+        "response_recommendations": response,
+        "executive_summary": executive_summary,
+        "incident_report": report,
+    }
 
 
 async def serve_stdio() -> None:

@@ -12,6 +12,8 @@ import json
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+from log_analysis import CANONICAL_FINDING_TYPES
+
 Severity = Literal["Informational", "Low", "Medium", "High", "Critical"]
 SEVERITY_ORDER: tuple[Severity, ...] = ("Informational", "Low", "Medium", "High", "Critical")
 MAX_FINDINGS = 100
@@ -19,7 +21,6 @@ MAX_TEXT_LENGTH = 2_000
 
 _HIGH_RISK_TYPES = {"ssh_brute_force", "success_after_repeated_failures"}
 _MEDIUM_RISK_TYPES = {"repeated_failures", "multiple_usernames"}
-_LOW_RISK_TYPES = {"failed_login", "invalid_username", "authentication_failure"}
 _NORMAL_TYPES = {"normal_authentication", "successful_login", "accepted_login"}
 
 
@@ -49,8 +50,9 @@ def _normalize_findings(findings: Any) -> tuple[list[dict[str, Any]], list[str]]
         # Whitelist useful scalar fields to prevent arbitrary nested data from
         # bloating reports or being treated as control instructions.
         item: dict[str, Any] = {}
-        for key in ("type", "finding_type", "severity", "source_ip", "timestamp", "first_seen",
-                    "last_seen", "event_count", "username", "usernames", "evidence",
+        for key in ("type", "finding_type", "classification", "confirmed_compromise", "severity",
+                    "source_ip", "timestamp", "first_seen", "last_seen", "event_count", "username",
+                    "usernames", "evidence", "recommended_action",
                     "successful_authentication_observed", "outcome"):
             if key not in raw:
                 continue
@@ -59,6 +61,8 @@ def _normalize_findings(findings: Any) -> tuple[list[dict[str, Any]], list[str]]
                 item[key] = [_clean_text(user, limit=128) for user in value[:100] if _clean_text(user, limit=128)]
             elif key == "event_count":
                 item[key] = value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
+            elif key in {"confirmed_compromise", "successful_authentication_observed"}:
+                item[key] = value if isinstance(value, bool) else _clean_text(value).lower() == "true"
             elif isinstance(value, (str, int, float, bool)) or value is None:
                 item[key] = _clean_text(value) if value is not None else None
         canonical = json.dumps(item, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
@@ -69,12 +73,26 @@ def _normalize_findings(findings: Any) -> tuple[list[dict[str, Any]], list[str]]
         unique.append(item)
     if duplicate_count:
         warnings.append(f"Removed {duplicate_count} exact duplicate finding(s).")
+    unknown_types = _unknown_finding_types(unique)
+    if unknown_types:
+        warnings.append("Unrecognized finding type(s) require manual review: " + ", ".join(unknown_types[:20]) + ".")
     return unique, warnings
 
 
 def _finding_kind(finding: dict[str, Any]) -> str:
     """Return a normalized finding type."""
-    return _clean_text(finding.get("type", finding.get("finding_type", "unknown"))).lower()
+    return _clean_text(finding.get("type", finding.get("finding_type", "unknown"))).strip()
+
+
+def _unknown_finding_types(findings: list[dict[str, Any]]) -> list[str]:
+    """List noncanonical types while allowing untyped raw auth-event records."""
+    known_types = CANONICAL_FINDING_TYPES | _NORMAL_TYPES
+    return sorted({
+        _finding_kind(f) for f in findings
+        if _finding_kind(f) not in known_types
+        and not (not f.get("type") and not f.get("finding_type")
+                 and _clean_text(f.get("outcome", "")).lower() in {"success", "failure"})
+    })
 
 
 def assess_incident_severity(findings: Any, threat_intelligence: Any = None) -> dict[str, Any]:
@@ -85,19 +103,30 @@ def assess_incident_severity(findings: Any, threat_intelligence: Any = None) -> 
     high-risk observed log findings spanning at least two source IPs.
     """
     normalized, warnings = _normalize_findings(findings)
+    unknown_types = _unknown_finding_types(normalized)
     high_findings = [f for f in normalized if _finding_kind(f) in _HIGH_RISK_TYPES]
     high_ips = {f.get("source_ip") for f in high_findings if f.get("source_ip")}
     medium_findings = [f for f in normalized if _finding_kind(f) in _MEDIUM_RISK_TYPES]
-    low_findings = [f for f in normalized if _finding_kind(f) in _LOW_RISK_TYPES]
     normal_only = bool(normalized) and all(
         _finding_kind(f) in _NORMAL_TYPES or _clean_text(f.get("outcome", "")).lower() == "success"
         for f in normalized
     )
+    isolated_failures_only = bool(normalized) and all(
+        not f.get("type") and not f.get("finding_type")
+        and _clean_text(f.get("outcome", "")).lower() == "failure"
+        for f in normalized
+    )
+    # Severity counts unique high-risk type/source pairs so repeated copies
+    # cannot manufacture a Critical assessment.
+    distinct_high_pairs = {
+        (_finding_kind(f), f.get("source_ip", ""))
+        for f in high_findings
+    }
 
-    if len(high_findings) >= 3 and len(high_ips) >= 2:
+    if len(distinct_high_pairs) >= 3 and len(high_ips) >= 2:
         severity: Severity = "Critical"
         reasoning = [
-            f"{len(high_findings)} distinct high-risk authentication findings span {len(high_ips)} source IP addresses.",
+            f"{len(distinct_high_pairs)} distinct high-risk finding type/source pairs span {len(high_ips)} source IP addresses.",
             "The combined observed activity meets the project's critical coordination threshold; this is a risk rating, not proof of compromise.",
         ]
     elif high_findings:
@@ -113,7 +142,15 @@ def assess_incident_severity(findings: Any, threat_intelligence: Any = None) -> 
         severity = "Informational"
         reasoning = ["Supplied authentication records contain successful logins only and no recognized suspicious pattern.",
                      "Routine success records do not indicate an incident by themselves."]
-    elif low_findings or normalized:
+    elif isolated_failures_only:
+        severity = "Low"
+        reasoning = ["Only isolated failed authentication events were supplied, with no recognized repeated pattern.",
+                     "A failed login alone does not establish successful or unauthorized access."]
+    elif unknown_types:
+        severity = "Medium"
+        reasoning = ["Unrecognized finding types are not silently mapped to low risk.",
+                     "Manual review is required to map the supplied evidence to SentinelAI's canonical finding types."]
+    elif normalized:
         severity = "Low"
         reasoning = [f"{len(normalized)} non-duplicate finding(s) were supplied, with no recognized high-risk pattern.",
                      "The available evidence is limited and does not establish compromise."]
@@ -127,7 +164,7 @@ def assess_incident_severity(findings: Any, threat_intelligence: Any = None) -> 
         kinds = sorted({item["intelligence_type"] for item in intelligence})
         reasoning.append(f"Threat intelligence sources present: {', '.join(kinds)}; intelligence alone does not determine severity.")
     if warnings:
-        reasoning.append("Some input was omitted or deduplicated; review the input warnings before relying on this assessment.")
+        reasoning.append("Input validation raised warnings; review them before relying on this assessment.")
     return {
         "severity": severity,
         "severity_order": list(SEVERITY_ORDER),
@@ -195,8 +232,10 @@ def _intel_record(value: dict[str, Any]) -> dict[str, Any]:
 def recommend_response(findings: Any, severity: str | None = None) -> dict[str, Any]:
     """Return prioritized advisory actions across incident response phases."""
     normalized, warnings = _normalize_findings(findings)
-    if severity not in SEVERITY_ORDER:
-        severity = assess_incident_severity(normalized)["severity"]
+    assessed_severity = assess_incident_severity(normalized)["severity"]
+    if severity is not None and severity != assessed_severity:
+        warnings.append("Provided severity did not match the deterministic assessment and was ignored.")
+    severity = assessed_severity
     if severity in {"Critical", "High"}:
         priority = "immediate"
         identify = "Preserve relevant authentication logs and validate the timeline, source addresses, and affected accounts with the system owner."
@@ -337,7 +376,7 @@ def _limitations(intelligence: list[dict[str, Any]], warnings: list[str]) -> lis
         else:
             limits.append(f"{item['ip_address']}: intelligence is unavailable or unverified.")
     if warnings:
-        limits.append("Some malformed, duplicate, or excess input records were omitted.")
+        limits.append("Input validation raised warnings; consult the report's input_warnings field for details.")
     return limits
 
 

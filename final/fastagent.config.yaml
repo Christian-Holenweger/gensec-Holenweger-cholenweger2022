@@ -1,4 +1,7 @@
 # FastAgent's MCP registry. The server process is launched locally over stdio.
+skills:
+  directories:
+    - skills
 mcp:
   servers:
     log_server:

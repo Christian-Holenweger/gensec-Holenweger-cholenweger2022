@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import asyncio
 import unittest
 from datetime import UTC, datetime
+from pathlib import Path
+from unittest.mock import patch
 
+from incident_response_server import run_investigation
+from log_analysis import CANONICAL_FINDING_TYPES
+from log_server import detect_suspicious_activity as detect_log
+from app import fast
 from incident_response import (
     SEVERITY_ORDER,
     assess_incident_severity,
@@ -18,7 +25,7 @@ class IncidentResponseTests(unittest.TestCase):
     def test_all_severity_levels_and_deterministic_criteria(self) -> None:
         cases = [
             ([], "Informational"),
-            ([{"type": "failed_login", "source_ip": "192.0.2.1"}], "Low"),
+            ([{"outcome": "failure", "source_ip": "192.0.2.1"}], "Low"),
             ([{"type": "repeated_failures", "source_ip": "192.0.2.1"}], "Medium"),
             ([{"type": "ssh_brute_force", "source_ip": "192.0.2.1"}], "High"),
             ([
@@ -90,6 +97,84 @@ class IncidentResponseTests(unittest.TestCase):
         self.assertTrue(any("duplicate" in warning for warning in assessment["warnings"]))
         report = generate_incident_report([finding, finding.copy()])
         self.assertEqual(len(report["content"]["observed_security_findings"]), 1)
+
+    def test_duplicate_high_findings_do_not_artificially_create_critical(self) -> None:
+        first = {"type": "ssh_brute_force", "source_ip": "192.0.2.1", "first_seen": "t1"}
+        another = {"type": "success_after_repeated_failures", "source_ip": "192.0.2.2"}
+        edited_duplicate = {**first, "evidence": "slightly rewritten duplicate"}
+        result = assess_incident_severity([first, another, edited_duplicate])
+        self.assertEqual(result["severity"], "High")
+        self.assertFalse(result["confirmed_compromise"])
+
+    def test_unknown_or_model_merged_type_warns_instead_of_low(self) -> None:
+        result = assess_incident_severity([{
+            "type": "ssh_brute_force_success_after_failure",
+            "source_ip": "192.0.2.77",
+            "event_count": 11,
+        }])
+        self.assertEqual(result["severity"], "Medium")
+        self.assertTrue(any("Unrecognized finding type" in warning for warning in result["warnings"]))
+        self.assertFalse(result["confirmed_compromise"])
+        response = recommend_response([{
+            "type": "ssh_brute_force_success_after_failure", "source_ip": "192.0.2.77",
+        }])
+        summary = generate_executive_summary([{
+            "type": "ssh_brute_force_success_after_failure", "source_ip": "192.0.2.77",
+        }])
+        report = generate_incident_report([{
+            "type": "ssh_brute_force_success_after_failure", "source_ip": "192.0.2.77",
+        }])["content"]
+        self.assertEqual(response["severity"], summary["severity"])
+        self.assertEqual(summary["severity"], report["severity"])
+        self.assertTrue(any("Unrecognized finding type" in warning for warning in response["warnings"]))
+        self.assertTrue(any("Unrecognized finding type" in warning for warning in summary["warnings"]))
+        self.assertTrue(any("Unrecognized finding type" in warning for warning in report["input_warnings"]))
+
+    def test_canonical_log_findings_are_preserved_in_reports(self) -> None:
+        expected_fields = {
+            "type", "classification", "confirmed_compromise", "severity", "source_ip",
+            "usernames", "event_count", "first_seen", "last_seen", "evidence",
+            "recommended_action", "successful_authentication_observed",
+        }
+        findings = [{
+            "type": "ssh_brute_force", "classification": "potential_threat",
+            "confirmed_compromise": False, "severity": "high", "source_ip": "192.0.2.77",
+            "usernames": ["alex-example"], "event_count": 10, "first_seen": "t1",
+            "last_seen": "t2", "evidence": "synthetic evidence",
+            "recommended_action": "review", "successful_authentication_observed": False,
+        }]
+        result = generate_incident_report(findings)
+        reported = result["content"]["observed_security_findings"]
+        self.assertEqual(reported, findings)
+        self.assertEqual(set(reported[0]), expected_fields)
+        self.assertIn("ssh_brute_force", CANONICAL_FINDING_TYPES)
+
+    def test_real_sample_runs_end_to_end_without_reconstructing_findings(self) -> None:
+        filename = "suspicious_auth.log"
+        original = asyncio.run(detect_log(filename))["findings"]
+        with patch("threat_intel.urllib.request.urlopen") as external_request:
+            workflow = asyncio.run(run_investigation(filename))
+        external_request.assert_not_called()
+        self.assertTrue(workflow["findings_preserved"])
+        self.assertEqual(workflow["findings"], original)
+        found_types = {item["type"] for item in workflow["findings"]}
+        self.assertEqual(found_types, {"ssh_brute_force", "multiple_usernames", "success_after_repeated_failures"})
+        self.assertTrue(found_types <= CANONICAL_FINDING_TYPES)
+        self.assertEqual(workflow["severity_assessment"]["severity"], "High")
+        self.assertFalse(workflow["severity_assessment"]["confirmed_compromise"])
+        self.assertEqual(workflow["incident_report"]["content"]["observed_security_findings"], original)
+        self.assertEqual(workflow["incident_report"]["content"]["severity"], "High")
+        self.assertEqual(workflow["incident_report"]["content"]["confirmed_compromise"], False)
+        self.assertEqual(workflow["executive_summary"]["severity"], "High")
+        self.assertEqual(workflow["response_recommendations"]["severity"], "High")
+
+    def test_fastagent_skill_registry_discovers_project_skill(self) -> None:
+        project = Path(__file__).resolve().parents[1]
+        manifests = fast._load_skill_directories([project / "skills"])
+        skill = next((item for item in manifests if item.name == "sentinelai-investigation"), None)
+        self.assertIsNotNone(skill)
+        assert skill is not None
+        self.assertIn("run_investigation", skill.body)
 
     def test_response_recommendations_are_phase_ordered_and_advisory(self) -> None:
         result = recommend_response([{"type": "ssh_brute_force", "source_ip": "192.0.2.77"}])

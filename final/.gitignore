@@ -1,9 +1,11 @@
 .venv/
+.fast-agent/
 .env
 .env.*
 !.env.example
 __pycache__/
 *.pyc
 .pytest_cache/
+fast-agent-log.jsonl
 *.log
 !samples/*.log

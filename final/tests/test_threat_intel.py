@@ -101,6 +101,17 @@ class ThreatIntelTests(unittest.TestCase):
                 lookup_ip_reputation(address, api_key="test-key")
         request.assert_not_called()
 
+    def test_offline_only_correlation_does_not_query_public_ip_even_with_key(self) -> None:
+        with patch("threat_intel.urllib.request.urlopen") as request:
+            result = correlate_log_findings(
+                [{"type": "ssh_brute_force", "source_ip": "8.8.8.8"}],
+                api_key="test-key", offline_only=True,
+            )
+        request.assert_not_called()
+        intel = result["correlations"][0]["threat_intelligence"]
+        self.assertEqual(intel["status"], "unavailable")
+        self.assertIn("disabled", " ".join(intel["limitations"]))
+
     def test_correlation_enriches_suspicious_finding(self) -> None:
         result = correlate_log_findings([
             {"type": "ssh_brute_force", "source_ip": "192.0.2.77", "severity": "high"},

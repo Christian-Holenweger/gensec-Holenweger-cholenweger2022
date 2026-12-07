@@ -44,9 +44,14 @@ fast = FastAgent(
         "reputation alone. Before any live VirusTotal lookup, tell the user the "
         "public IP will be sent to VirusTotal and may enter its shared dataset; "
         "proceed only when the user requests that lookup. Recommendations are "
-        "advisory only. Never scan, "
-        "exploit, attack, block, execute commands, or modify systems."
+        "advisory only. Never scan, exploit, attack, block, execute commands, "
+        "or modify systems. For a complete single-log investigation, call "
+        "run_investigation and preserve its returned finding objects unchanged. "
+        "For separate tool calls, keep the full findings list exactly as "
+        "returned: do not rename, combine, invent, summarize, or omit findings "
+        "or canonical types. Unrecognized types require review.\n\n{{agentSkills}}"
     ),
+    skills=[PROJECT_DIR / "skills"],
     servers=["log_server", "threat_intel_server", "incident_response_server"],
     tools={
         "log_server": [
@@ -59,7 +64,7 @@ fast = FastAgent(
         ],
         "incident_response_server": [
             "health_check", "assess_incident_severity", "recommend_response",
-            "generate_incident_report", "generate_executive_summary",
+            "generate_incident_report", "generate_executive_summary", "run_investigation",
         ],
     },
 )
@@ -67,14 +72,14 @@ async def run_interactive() -> None:
     """Show the welcome message and run the FastAgent interactive session."""
     print("=" * 60)
     print(" SentinelAI — Security Log Analysis and Threat Intelligence Agent")
-    print(" SSH log analysis and IP intelligence | Type /exit or press Ctrl+C to quit")
+    print(" SSH analysis, IP intelligence, and incident reporting | Type /exit or press Ctrl+C to quit")
     print("=" * 60)
     async with fast.run() as agent:
         await agent.interactive()
 
 
 async def check_mcp_health() -> int:
-    """Call both MCP health tools in-process without starting an LLM provider."""
+    """Call all three MCP health tools without starting an LLM provider."""
     try:
         # Normal agent orchestration uses each configured stdio connection.
         for name, mcp_server in (
@@ -169,7 +174,7 @@ async def check_stdio_health() -> int:
             await _check_stdio_server(
                 "incident_response_server", "incident_response_server.py",
                 {"health_check", "assess_incident_severity", "recommend_response",
-                 "generate_incident_report", "generate_executive_summary"},
+                 "generate_incident_report", "generate_executive_summary", "run_investigation"},
                 [
                     ("health_check", {}),
                     ("assess_incident_severity", {"findings": representative_findings,
@@ -181,6 +186,7 @@ async def check_stdio_health() -> int:
                     ("generate_incident_report", {"findings": [], "output_format": "markdown"}),
                     ("generate_executive_summary", {"findings": [],
                                                      "threat_intelligence": offline_intelligence}),
+                    ("run_investigation", {"filename": "suspicious_auth.log", "output_format": "json"}),
                 ],
             )
         print("MCP stdio check passed for all three servers and representative tool calls.")
@@ -199,7 +205,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--check-mcp",
         action="store_true",
-        help="call both local MCP health_check tools without an API key",
+        help="call all three local MCP health_check tools without an API key",
     )
     parser.add_argument(
         "--check-stdio",
